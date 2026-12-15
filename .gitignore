@@ -1,0 +1,46 @@
+# Reference & Assessment files (preserved locally, excluded from Git)
+reference.png
+fs-assessment-spotter.pdf
+
+# Secrets & Environment variables
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+backend/venv/
+backend/.venv/
+db.sqlite3
+*.sqlite3
+*.log
+local_settings.py
+staticfiles/
+media/
+
+# Node / Vite / React
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+dist-ssr/
+*.local
+.vite/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,511 @@
+import { useEffect, useRef, useState } from "react";
+import * as maplibregl from "maplibre-gl";
+import { Layers, Minus, Plus } from "lucide-react";
+import type {
+  Checkpoint,
+  HeatmapResponse,
+  RouteOption,
+  WeatherLayer,
+} from "../types/api";
+import {
+  renderHeatmapDataUrl,
+  sampleHeatmapAtPoint,
+} from "../utils/heatmapCanvas";
+
+interface MapViewProps {
+  routes: RouteOption[];
+  selectedRouteId: string | null;
+  onSelectRoute: (routeId: string) => void;
+  weatherLayer: WeatherLayer;
+  onChangeWeatherLayer: (layer: WeatherLayer) => void;
+  heatmapData: HeatmapResponse | null;
+  hourOffset: number;
+}
+
+const DARK_STYLE_URL =
+  "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+
+const RISK_DOT_COLOR: Record<string, string> = {
+  Low: "#10B981",
+  Moderate: "#F59E0B",
+  High: "#F97316",
+  Severe: "#EF4444",
+  "No Travel": "#991B1B",
+  Unknown: "#6B7280",
+};
+
+function formatEta(etaUtc: string): string {
+  try {
+    const d = new Date(etaUtc);
+    return d.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+  } catch {
+    return etaUtc;
+  }
+}
+
+export function MapView({
+  routes,
+  selectedRouteId,
+  onSelectRoute,
+  weatherLayer,
+  onChangeWeatherLayer,
+  heatmapData,
+  hourOffset,
+}: MapViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const popupRef = useRef<maplibregl.Popup | null>(null);
+  const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [layerMenuOpen, setLayerMenuOpen] = useState(false);
+
+  // Initialize MapLibre instance
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: DARK_STYLE_URL,
+      center: [-87.0, 40.8],
+      zoom: 6,
+      attributionControl: false,
+    });
+
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      "bottom-left"
+    );
+
+    map.on("load", () => {
+      setMapReady(true);
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current = [];
+      popupRef.current?.remove();
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+  }, []);
+
+  // Render routes & checkpoints whenever routes or selectedRouteId changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    // Remove existing route layers/sources
+    const style = map.getStyle();
+    if (style?.layers) {
+      style.layers.forEach((layer: { id: string }) => {
+        if (layer.id.startsWith("routeshield-route-")) {
+          map.removeLayer(layer.id);
+        }
+      });
+    }
+    if (style?.sources) {
+      Object.keys(style.sources).forEach((srcId) => {
+        if (srcId.startsWith("routeshield-route-")) {
+          map.removeSource(srcId);
+        }
+      });
+    }
+
+    // Clear old markers & popups
+    markersRef.current.forEach((m) => m.remove());
+    markersRef.current = [];
+    popupRef.current?.remove();
+
+    if (!routes.length) return;
+
+    const activeId = selectedRouteId ?? routes[0].id;
+    // Draw alternatives first, then active route on top
+    const ordered = [
+      ...routes.filter((r) => r.id !== activeId),
+      ...routes.filter((r) => r.id === activeId),
+    ];
+
+    const bounds = new maplibregl.LngLatBounds();
+
+    ordered.forEach((route) => {
+      const isSelected = route.id === activeId;
+      const sourceId = `routeshield-route-${route.id}`;
+      const layerId = `routeshield-route-line-${route.id}`;
+
+      route.geometry.coordinates.forEach(([lon, lat]) => {
+        bounds.extend([lon, lat]);
+      });
+
+      map.addSource(sourceId, {
+        type: "geojson",
+        data: {
+          type: "Feature",
+          properties: { id: route.id },
+          geometry: route.geometry,
+        },
+      });
+
+      map.addLayer({
+        id: layerId,
+        type: "line",
+        source: sourceId,
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+        },
+        paint: {
+          "line-color": isSelected ? "#C6FF00" : "#9CA3AF",
+          "line-width": isSelected ? 5 : 3,
+          "line-opacity": isSelected ? 0.95 : 0.75,
+        },
+      });
+
+      map.on("click", layerId, () => {
+        onSelectRoute(route.id);
+      });
+      map.on("mouseenter", layerId, () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", layerId, () => {
+        map.getCanvas().style.cursor = "";
+      });
+    });
+
+    // Add checkpoint markers for the selected route
+    const activeRoute = routes.find((r) => r.id === activeId) ?? routes[0];
+    activeRoute.checkpoints.forEach((cp: Checkpoint) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.setAttribute(
+        "aria-label",
+        `Checkpoint at ${cp.mile_marker} miles (${cp.risk.level})`
+      );
+
+      if (cp.is_origin || cp.is_destination) {
+        el.className =
+          "w-4 h-4 rounded-full bg-[#171A1F] border-[3px] border-white shadow-lg cursor-pointer transition-transform hover:scale-125";
+      } else {
+        el.className =
+          "w-3.5 h-3.5 rounded-full bg-white border-2 border-[#101010] shadow-md cursor-pointer transition-transform hover:scale-125";
+      }
+
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        popupRef.current?.remove();
+
+        const dotColor = RISK_DOT_COLOR[cp.risk.level] || "#6B7280";
+        const windText =
+          cp.weather.available && cp.weather.wind_mph !== null
+            ? `${cp.weather.wind_mph} mph wind`
+            : "Wind N/A";
+        const rainText =
+          cp.weather.available && cp.weather.rain_in_hr !== null
+            ? `${cp.weather.rain_in_hr} in/hr rain`
+            : "Rain N/A";
+        const snowText =
+          cp.weather.available && cp.weather.snow_in_hr !== null
+            ? `${cp.weather.snow_in_hr} in/hr snow`
+            : "Snow N/A";
+
+        const title = cp.is_origin
+          ? "Origin"
+          : cp.is_destination
+            ? "Destination"
+            : `Mile ${cp.mile_marker.toFixed(0)}`;
+
+        const reason = cp.risk.reasons[0] || "";
+
+        const html = `
+          <div style="min-width:190px;max-width:240px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+              <strong style="font-size:13px;font-weight:600;">${title}</strong>
+              <span style="font-size:12px;color:#6B7280;">${formatEta(cp.eta_utc)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;margin-bottom:4px;">
+              <span style="width:8px;height:8px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
+              <span>${cp.risk.level}</span>
+              <span style="color:#6B7280;">·</span>
+              <span>${windText}</span>
+            </div>
+            <div style="font-size:11px;color:#4B5563;margin-bottom:4px;">
+              ${rainText} · ${snowText}
+            </div>
+            ${reason ? `<div style="font-size:11px;color:#6B7280;line-height:1.3;">${reason}</div>` : ""}
+          </div>
+        `;
+
+        popupRef.current = new maplibregl.Popup({
+          closeButton: true,
+          closeOnClick: true,
+          className: "routeshield-popup",
+          offset: 10,
+        })
+          .setLngLat([cp.lon, cp.lat])
+          .setHTML(html)
+          .addTo(map);
+      });
+
+      const marker = new maplibregl.Marker({ element: el })
+        .setLngLat([cp.lon, cp.lat])
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
+
+    // Fit bounds with right-side padding for floating planner
+    const isDesktop = window.innerWidth >= 1024;
+    map.fitBounds(bounds, {
+      padding: {
+        top: 70,
+        bottom: 120,
+        left: 70,
+        right: isDesktop ? Math.round(window.innerWidth * 0.36) : 50,
+      },
+      duration: 600,
+    });
+  }, [routes, selectedRouteId, mapReady, onSelectRoute]);
+
+  // Render or update continuous weather heatmap layer below routes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const srcId = "routeshield-heatmap-src";
+    const layerId = "routeshield-heatmap-layer";
+
+    if (!heatmapData || !heatmapData.frames.length || weatherLayer === "none") {
+      if (map.getLayer(layerId)) map.setLayoutProperty(layerId, "visibility", "none");
+      return;
+    }
+
+    const frame =
+      heatmapData.frames[Math.min(hourOffset, heatmapData.frames.length - 1)] ??
+      heatmapData.frames[0];
+
+    if (!heatmapCanvasRef.current) {
+      heatmapCanvasRef.current = document.createElement("canvas");
+    }
+
+    const dataUrl = renderHeatmapDataUrl(
+      frame,
+      heatmapData.bounds,
+      weatherLayer,
+      heatmapCanvasRef.current
+    );
+
+    const { min_lon, max_lon, min_lat, max_lat } = heatmapData.bounds;
+    const coords: [[number, number], [number, number], [number, number], [number, number]] = [
+      [min_lon, max_lat],
+      [max_lon, max_lat],
+      [max_lon, min_lat],
+      [min_lon, min_lat],
+    ];
+
+    const existingSrc = map.getSource(srcId) as maplibregl.ImageSource | undefined;
+    if (existingSrc) {
+      existingSrc.updateImage({ url: dataUrl, coordinates: coords });
+      if (map.getLayer(layerId)) {
+        map.setLayoutProperty(layerId, "visibility", "visible");
+      }
+    } else {
+      map.addSource(srcId, {
+        type: "image",
+        url: dataUrl,
+        coordinates: coords,
+      });
+
+      const firstRouteLayer = map
+        .getStyle()
+        ?.layers?.find((l: { id: string }) => l.id.startsWith("routeshield-route-"))?.id;
+
+      map.addLayer(
+        {
+          id: layerId,
+          type: "raster",
+          source: srcId,
+          paint: {
+            "raster-opacity": 0.85,
+            "raster-fade-duration": 0,
+          },
+        },
+        firstRouteLayer
+      );
+    }
+  }, [heatmapData, hourOffset, weatherLayer, mapReady]);
+
+  // Click on map to inspect interpolated weather at location
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    const handleMapClick = (e: maplibregl.MapMouseEvent) => {
+      if (!heatmapData || !heatmapData.frames.length || weatherLayer === "none") return;
+      const frame =
+        heatmapData.frames[Math.min(hourOffset, heatmapData.frames.length - 1)] ??
+        heatmapData.frames[0];
+      const sampled = sampleHeatmapAtPoint(
+        frame,
+        heatmapData.bounds,
+        e.lngLat.lat,
+        e.lngLat.lng
+      );
+      if (!sampled) return;
+
+      popupRef.current?.remove();
+      popupRef.current = new maplibregl.Popup({
+        closeButton: true,
+        closeOnClick: true,
+        className: "routeshield-popup",
+        offset: 8,
+      })
+        .setLngLat([e.lngLat.lng, e.lngLat.lat])
+        .setHTML(
+          `<div style="min-width:165px;font-size:12px;">
+            <div style="font-weight:600;margin-bottom:3px;">Corridor Weather (+${hourOffset}h)</div>
+            <div>Wind: <strong>${sampled.wind_mph} mph</strong></div>
+            <div>Rain: <strong>${sampled.rain_in_hr} in/hr</strong></div>
+            <div>Snow: <strong>${sampled.snow_in_hr} in/hr</strong></div>
+          </div>`
+        )
+        .addTo(map);
+    };
+
+    map.on("click", handleMapClick);
+    return () => {
+      map.off("click", handleMapClick);
+    };
+  }, [heatmapData, hourOffset, weatherLayer, mapReady]);
+
+  const handleZoomIn = () => mapRef.current?.zoomIn({ duration: 250 });
+  const handleZoomOut = () => mapRef.current?.zoomOut({ duration: 250 });
+
+  return (
+    <div className="relative w-full h-full bg-[#1D2127]">
+      <div
+        ref={containerRef}
+        className="w-full h-full brightness-[1.18] contrast-[0.95]"
+      />
+
+      {/* Top-left RouteShield Logo */}
+      <div className="absolute top-5 left-5 z-10 flex items-center gap-2.5 select-none pointer-events-none">
+        <div className="flex items-center gap-1">
+          <span className="inline-block w-3.5 h-5 bg-[#C6FF00] -skew-x-12 rounded-[2px]" />
+          <span className="inline-block w-3.5 h-5 bg-[#C6FF00] -skew-x-12 rounded-[2px]" />
+        </div>
+        <span className="text-white text-xl font-bold tracking-tight">
+          RouteShield
+        </span>
+      </div>
+
+      {/* Left-side Zoom & Layer Controls */}
+      <div className="absolute top-20 left-5 z-10 flex flex-col items-start gap-2">
+        <div className="w-fit self-start flex flex-col bg-[#1F242B]/95 border border-white/10 rounded-lg overflow-hidden shadow-lg">
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            aria-label="Zoom in"
+            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors border-b border-white/10"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Zoom out"
+            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setLayerMenuOpen((prev) => !prev)}
+            aria-label="Weather layer"
+            className="w-9 h-9 flex items-center justify-center bg-[#1F242B]/95 border border-white/10 rounded-lg text-white/85 hover:text-white hover:bg-white/10 transition-colors shadow-lg"
+          >
+            <Layers className="w-4 h-4" />
+          </button>
+
+          {layerMenuOpen && (
+            <div className="absolute left-11 top-0 bg-[#1F242B] border border-white/15 rounded-lg p-1.5 shadow-xl min-w-[155px]">
+              {(
+                [
+                  { id: "wind", label: "Wind speed (mph)" },
+                  { id: "rain", label: "Rain (in/hr)" },
+                  { id: "snow", label: "Snow (in/hr)" },
+                  { id: "none", label: "Hide weather" },
+                ] as { id: WeatherLayer; label: string }[]
+              ).map((layer) => (
+                <button
+                  key={layer.id}
+                  type="button"
+                  onClick={() => {
+                    onChangeWeatherLayer(layer.id);
+                    setLayerMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
+                    weatherLayer === layer.id
+                      ? "bg-[#C6FF00] text-[#101010]"
+                      : "text-white/80 hover:bg-white/10"
+                  }`}
+                >
+                  {layer.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Compact dynamic intensity legend */}
+        {weatherLayer !== "none" && heatmapData && (
+          <div className="bg-[#1F242B]/90 border border-white/10 rounded-lg px-2.5 py-2 shadow-lg text-[10px] text-white/85 w-[138px]">
+            <div className="font-semibold mb-1 capitalize">
+              {weatherLayer === "wind"
+                ? "Wind (mph)"
+                : weatherLayer === "rain"
+                  ? "Rain (in/hr)"
+                  : "Snow (in/hr)"}
+            </div>
+            <div
+              className="h-2 w-full rounded-full"
+              style={{
+                background:
+                  weatherLayer === "wind"
+                    ? "linear-gradient(90deg, rgba(59,130,246,0.15) 0%, #3B82F6 35%, #8B5CF6 70%, #A855F7 100%)"
+                    : weatherLayer === "rain"
+                      ? "linear-gradient(90deg, rgba(6,182,212,0.15) 0%, #06B6D4 25%, #2563EB 65%, #F97316 100%)"
+                      : "linear-gradient(90deg, rgba(147,197,253,0.15) 0%, #93C5FD 50%, #F0F9FF 100%)",
+              }}
+            />
+            <div className="flex justify-between text-[9px] text-white/65 mt-1">
+              <span>0</span>
+              <span>
+                {weatherLayer === "wind"
+                  ? "35"
+                  : weatherLayer === "rain"
+                    ? "0.5"
+                    : "1.0"}
+              </span>
+              <span>
+                {weatherLayer === "wind"
+                  ? "55+"
+                  : weatherLayer === "rain"
+                    ? "1.0+"
+                    : "2.0+"}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
