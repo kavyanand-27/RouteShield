@@ -42,26 +42,51 @@ def fetch_hourly_weather_batch(
     unique_pts = list(uncached_by_key.values())
     unique_keys = list(uncached_by_key.keys())
 
-    # Open-Meteo supports comma-separated latitude/longitude lists
-    lats = ",".join(f"{lat:.2f}" for lat, _ in unique_pts)
-    lons = ",".join(f"{lon:.2f}" for _, lon in unique_pts)
-    params = {
-        "latitude": lats,
-        "longitude": lons,
-        "hourly": "wind_speed_10m,rain,snowfall",
-        "wind_speed_unit": "mph",
-        "precipitation_unit": "inch",
-        "forecast_hours": max(1, min(forecast_hours, 168)),
-        "timezone": "UTC",
-    }
-
     fetched_by_key: dict[str, dict[str, Any]] = {}
-    try:
-        resp = requests.get(OPEN_METEO_URL, params=params, timeout=20)
-        resp.raise_for_status()
-        payload = resp.json()
+    chunk_size = 15
+    headers = {"User-Agent": "RouteShield/1.0"}
+
+    for start in range(0, len(unique_pts), chunk_size):
+        chunk_pts = unique_pts[start : start + chunk_size]
+        chunk_keys = unique_keys[start : start + chunk_size]
+
+        lats = ",".join(f"{lat:.2f}" for lat, _ in chunk_pts)
+        lons = ",".join(f"{lon:.2f}" for _, lon in chunk_pts)
+        params = {
+            "latitude": lats,
+            "longitude": lons,
+            "hourly": "wind_speed_10m,rain,snowfall",
+            "wind_speed_unit": "mph",
+            "precipitation_unit": "inch",
+            "forecast_hours": max(1, min(forecast_hours, 168)),
+            "timezone": "UTC",
+        }
+
+        payload = None
+        for attempt in range(3):
+            try:
+                resp = requests.get(
+                    OPEN_METEO_URL, params=params, headers=headers, timeout=20
+                )
+                if resp.status_code == 429 or resp.status_code >= 500:
+                    import time
+
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                break
+            except requests.RequestException:
+                if attempt == 2:
+                    payload = None
+
+        if payload is None:
+            for key in chunk_keys:
+                fetched_by_key[key] = {"available": False, "hourly": {}}
+            continue
+
         items = payload if isinstance(payload, list) else [payload]
-        for key, item in zip(unique_keys, items):
+        for key, item in zip(chunk_keys, items):
             hourly = item.get("hourly", {}) if isinstance(item, dict) else {}
             times = hourly.get("time", [])
             if not times:
@@ -70,9 +95,6 @@ def fetch_hourly_weather_batch(
                 entry = {"available": True, "hourly": hourly}
                 cache.set(key, entry, WEATHER_CACHE_TTL_SECONDS)
                 fetched_by_key[key] = entry
-    except requests.RequestException:
-        for key in unique_keys:
-            fetched_by_key[key] = {"available": False, "hourly": {}}
 
     for pt, key in pt_to_key.items():
         if pt not in results:
