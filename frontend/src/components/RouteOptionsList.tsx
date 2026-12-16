@@ -78,8 +78,9 @@ export function RouteOptionsList({
           <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-800 leading-relaxed">
-              Some checkpoints are missing weather forecasts. Risk cannot be
-              fully verified for those segments.
+              {recommendation.recommended_route_id
+                ? "Some checkpoints are missing weather forecasts. Risk cannot be fully verified for those segments."
+                : recommendation.reason}
             </p>
           </div>
         )}

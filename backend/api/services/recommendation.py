@@ -46,6 +46,8 @@ def summarize_route_risk(checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
             known_miles += seg_miles
 
     avg_risk = round(weighted_score_sum / known_miles, 3) if known_miles > 0 else None
+    if known_miles == 0 and unknown_miles > 0 and not has_no_travel:
+        highest_level = "Unknown"
 
     return {
         "has_no_travel": has_no_travel,
@@ -86,6 +88,18 @@ def recommend_best_route(routes: list[dict[str, Any]]) -> dict[str, Any]:
             ),
         }
 
+    # If all eligible routes have completely unavailable weather, suppress recommendation
+    if all(r["risk_summary"]["average_risk_score"] is None for r in eligible):
+        return {
+            "recommended_route_id": None,
+            "no_travel_advised": False,
+            "insufficient_forecast_coverage": True,
+            "reason": (
+                "Weather forecast unavailable for all routes. "
+                "Cannot verify safest route."
+            ),
+        }
+
     eligible.sort(
         key=lambda r: (
             r["risk_summary"]["severe_miles"],
@@ -107,10 +121,15 @@ def recommend_best_route(routes: list[dict[str, Any]]) -> dict[str, Any]:
         if rs["insufficient_forecast_coverage"]
         else ""
     )
+    risk_text = (
+        f"avg risk {rs['average_risk_score']}"
+        if rs["average_risk_score"] is not None
+        else "Weather unavailable"
+    )
     reason = (
         f"Selected {best['name']} ({best['distance_miles']} mi, "
         f"{best['duration_minutes']} min): {rs['severe_miles']} Severe mi, "
-        f"{rs['high_miles']} High mi, avg risk {rs['average_risk_score']}."
+        f"{rs['high_miles']} High mi, {risk_text}."
         f"{coverage_note}"
     )
 

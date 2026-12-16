@@ -245,3 +245,32 @@ class ExtendedEdgeCaseTests(SimpleTestCase):
             ).status_code,
             400,
         )
+
+    def test_all_routes_missing_weather_suppresses_recommendation(self):
+        routes = [
+            {
+                "id": "r1",
+                "name": "Route A",
+                "distance_miles": 180,
+                "duration_seconds": 10000,
+                "duration_minutes": 166.7,
+                "checkpoints": [
+                    {"segment_miles": 180, "risk": {"level": "Unknown", "score": None}},
+                ],
+            },
+            {
+                "id": "r2",
+                "name": "Route B",
+                "distance_miles": 210,
+                "duration_seconds": 12000,
+                "duration_minutes": 200.0,
+                "checkpoints": [
+                    {"segment_miles": 210, "risk": {"level": "Unknown", "score": None}},
+                ],
+            },
+        ]
+        rec = recommend_best_route(routes)
+        self.assertIsNone(rec["recommended_route_id"])
+        self.assertTrue(rec["insufficient_forecast_coverage"])
+        self.assertFalse(rec["no_travel_advised"])
+        self.assertEqual(routes[0]["risk_summary"]["highest_risk"], "Unknown")
