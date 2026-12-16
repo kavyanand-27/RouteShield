@@ -102,9 +102,9 @@ def recommend_best_route(routes: list[dict[str, Any]]) -> dict[str, Any]:
 
     eligible.sort(
         key=lambda r: (
+            r["risk_summary"]["insufficient_forecast_coverage"],
             r["risk_summary"]["severe_miles"],
             r["risk_summary"]["high_miles"],
-            r["risk_summary"]["unknown_miles"],
             r["risk_summary"]["average_risk_score"]
             if r["risk_summary"]["average_risk_score"] is not None
             else float("inf"),

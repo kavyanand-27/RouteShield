@@ -50,7 +50,7 @@ RouteShield is a full-stack weather-aware truck routing platform that helps driv
 4. If all routes are blocked, advise **No Travel**.
 
 ## Testing Results
-- **Backend Unit Tests (`manage.py test api`):** `13/13` passed (`0.041s`), covering risk boundaries, load-weight overrides, `Unknown` weather handling, suppressed recommendations, checkpoint/ETA math, and API input validation.
+- **Backend Unit Tests (`manage.py test api`):** `16/16` passed (`0.041s`), covering risk boundaries, load-weight overrides, `Unknown` weather handling (missing individual fields & out-of-range ETAs), suppressed recommendations, checkpoint/ETA math (`10/25/50` mi), and API input validation.
 - **Frontend Lint (`npm run lint`):** `0` warnings, `0` errors (`oxlint`).
 - **Frontend Production Build (`npm run build`):** Passed (`tsc -b && vite build` in `2.06s`).
 - **Live Deployment:** Verified on Vercel (`https://route-shield-teal.vercel.app/`) and Render (`https://routeshield-backend-bef4.onrender.com`).

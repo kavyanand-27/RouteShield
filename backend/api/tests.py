@@ -274,3 +274,40 @@ class ExtendedEdgeCaseTests(SimpleTestCase):
         self.assertTrue(rec["insufficient_forecast_coverage"])
         self.assertFalse(rec["no_travel_advised"])
         self.assertEqual(routes[0]["risk_summary"]["highest_risk"], "Unknown")
+
+    def test_missing_individual_weather_value_returns_unknown(self):
+        res = evaluate_checkpoint_risk(
+            {"available": True, "wind_mph": None, "rain_in_hr": 0.0, "snow_in_hr": 0.0},
+            load_weight_lb=32000,
+        )
+        self.assertEqual(res["level"], "Unknown")
+        self.assertIsNone(res["score"])
+        self.assertIn("wind_mph", res["reasons"][0])
+
+    def test_eta_outside_forecast_coverage_returns_unavailable(self):
+        from api.services.weather import match_weather_to_eta
+
+        forecast = {
+            "available": True,
+            "hourly": {
+                "time": ["2026-12-16T12:00", "2026-12-16T13:00"],
+                "wind_speed_10m": [10.0, 12.0],
+                "rain": [0.0, 0.0],
+                "snowfall": [0.0, 0.0],
+            },
+        }
+        # 5 hours after last available slot -> outside 1.5h tolerance
+        matched = match_weather_to_eta(forecast, "2026-12-16T18:00:00+00:00")
+        self.assertFalse(matched["available"])
+
+    def test_checkpoint_intervals_10_25_50(self):
+        coords = [[-87.6298, 41.8781], [-87.6298, 40.3781]]  # ~103.6 miles
+        dep = parse_departure_time("2026-12-16T14:00:00+00:00")
+        for interval in (10, 25, 50):
+            cps = generate_checkpoints(
+                coords, total_duration_seconds=5400, departure_utc=dep, interval_miles=interval
+            )
+            self.assertTrue(cps[0]["is_origin"])
+            self.assertTrue(cps[-1]["is_destination"])
+            self.assertEqual(cps[0]["eta_utc"], dep.isoformat())
+            self.assertGreater(len(cps), 2)

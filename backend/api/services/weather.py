@@ -303,6 +303,15 @@ def match_weather_to_eta(
             best_diff = diff
             best_idx = idx
 
+    if best_diff > 5400:  # > 1.5 hours outside available forecast coverage
+        return {
+            "available": False,
+            "wind_mph": None,
+            "rain_in_hr": None,
+            "snow_in_hr": None,
+            "forecast_time_utc": None,
+        }
+
     wind = winds[best_idx] if best_idx < len(winds) else None
     rain = rains[best_idx] if best_idx < len(rains) else None
     snow = snows[best_idx] if best_idx < len(snows) else None
@@ -318,8 +327,8 @@ def match_weather_to_eta(
 
     return {
         "available": True,
-        "wind_mph": round(float(wind or 0.0), 1),
-        "rain_in_hr": round(float(rain or 0.0), 2),
-        "snow_in_hr": round(float(snow or 0.0), 2),
+        "wind_mph": round(float(wind), 1) if wind is not None else None,
+        "rain_in_hr": round(float(rain), 2) if rain is not None else None,
+        "snow_in_hr": round(float(snow), 2) if snow is not None else None,
         "forecast_time_utc": times[best_idx],
     }

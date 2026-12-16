@@ -74,9 +74,31 @@ def evaluate_checkpoint_risk(
             "reasons": ["Weather forecast unavailable; risk cannot be verified."],
         }
 
-    wind = float(weather.get("wind_mph") or 0.0)
-    rain = float(weather.get("rain_in_hr") or 0.0)
-    snow = float(weather.get("snow_in_hr") or 0.0)
+    raw_wind = weather.get("wind_mph")
+    raw_rain = weather.get("rain_in_hr")
+    raw_snow = weather.get("snow_in_hr")
+
+    missing = [
+        name
+        for name, val in (
+            ("wind_mph", raw_wind),
+            ("rain_in_hr", raw_rain),
+            ("snow_in_hr", raw_snow),
+        )
+        if val is None
+    ]
+    if missing:
+        return {
+            "level": "Unknown",
+            "score": None,
+            "reasons": [
+                f"Weather forecast incomplete (missing {', '.join(missing)}); risk cannot be verified."
+            ],
+        }
+
+    wind = float(raw_wind)
+    rain = float(raw_rain)
+    snow = float(raw_snow)
 
     wind_risk = classify_wind(wind)
     rain_risk = classify_rain(rain)
