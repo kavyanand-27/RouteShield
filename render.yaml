@@ -19,3 +19,5 @@ services:
         sync: false
       - key: DRF_ANON_THROTTLE_RATE
         value: "60/minute"
+      - key: WEATHERAPI_KEY
+        sync: false
