@@ -172,6 +172,9 @@ export function App() {
         interval_miles: intervalMiles,
       });
       setRoutes(data.routes);
+      setHeatmapData(null);
+      setIsPlaying(false);
+      setHourOffset(0);
       setRecommendation(data.recommendation);
       const bestId =
         data.recommendation.recommended_route_id ?? data.routes[0]?.id ?? null;
@@ -190,7 +193,7 @@ export function App() {
             setHourOffset(0);
           })
           .catch(() => {
-            // Ignore aborted or failed heatmap fetches without blocking routes
+            if (!controller.signal.aborted) setError("Weather overlay unavailable. Try comparing routes again.");
           });
       }
     } catch (err) {

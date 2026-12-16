@@ -1,5 +1,6 @@
 """Corridor weather heatmap service for 0-48h forecast slider."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .weather import fetch_hourly_weather_batch
@@ -44,48 +45,25 @@ def generate_corridor_heatmap(
 
     forecasts = fetch_hourly_weather_batch(grid_points, forecast_hours=forecast_hours)
 
-    # Determine common time axis from first available point
-    times: list[str] = []
-    for pt in grid_points:
-        fc = forecasts.get(pt, {})
-        if fc.get("available"):
-            times = fc["hourly"].get("time", [])
-            if times:
-                break
-
+    # Cached points may start at different hours. Keep every grid slot.
+    start = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     frames: list[dict[str, Any]] = []
-    for hour_idx, t_str in enumerate(times[:forecast_hours]):
-        points_data: list[dict[str, Any]] = []
+    for offset in range(forecast_hours):
+        stamp = (start + timedelta(hours=offset)).strftime("%Y-%m-%dT%H:%M")
+        points = []
         for pt in grid_points:
             fc = forecasts.get(pt, {})
-            if not fc.get("available"):
-                continue
-            hourly = fc["hourly"]
-            winds = hourly.get("wind_speed_10m", [])
-            rains = hourly.get("rain", [])
-            snows = hourly.get("snowfall", [])
-            points_data.append(
-                {
-                    "lat": pt[0],
-                    "lon": pt[1],
-                    "wind_mph": round(float(winds[hour_idx] or 0.0), 1)
-                    if hour_idx < len(winds)
-                    else 0.0,
-                    "rain_in_hr": round(float(rains[hour_idx] or 0.0), 2)
-                    if hour_idx < len(rains)
-                    else 0.0,
-                    "snow_in_hr": round(float(snows[hour_idx] or 0.0), 2)
-                    if hour_idx < len(snows)
-                    else 0.0,
-                }
-            )
-        frames.append(
-            {
-                "hour_offset": hour_idx,
-                "time_utc": t_str,
-                "points": points_data,
-            }
-        )
+            hourly = fc.get("hourly", {}) if fc.get("available") else {}
+            times = hourly.get("time", [])
+            index = times.index(stamp) if stamp in times else None
+            point = {"lat": pt[0], "lon": pt[1]}
+            for field, source in (("wind_mph", "wind_speed_10m"),
+                                  ("rain_in_hr", "rain"), ("snow_in_hr", "snowfall")):
+                values = hourly.get(source) or []
+                value = values[index] if index is not None and index < len(values) else None
+                point[field] = float(value) if value is not None else None
+            points.append(point)
+        frames.append({"hour_offset": offset, "time_utc": stamp, "points": points})
 
     return {
         "bounds": {

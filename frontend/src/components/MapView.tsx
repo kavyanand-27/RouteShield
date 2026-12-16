@@ -9,6 +9,7 @@ import type {
   WeatherLayer,
 } from "../types/api";
 import {
+  layerSummary,
   renderHeatmapDataUrl,
   sampleHeatmapAtPoint,
 } from "../utils/heatmapCanvas";
@@ -417,9 +418,9 @@ export function MapView({
         .setHTML(
           `<div style="min-width:165px;font-size:12px;">
             <div style="font-weight:600;margin-bottom:3px;">Corridor Weather (+${hourOffset}h)</div>
-            <div>Wind: <strong>${sampled.wind_mph} mph</strong></div>
-            <div>Rain: <strong>${sampled.rain_in_hr} in/hr</strong></div>
-            <div>Snow: <strong>${sampled.snow_in_hr} in/hr</strong></div>
+            <div>Wind: <strong>${sampled.wind_mph == null ? "Unavailable" : sampled.wind_mph + " mph"}</strong></div>
+            <div>Rain: <strong>${sampled.rain_in_hr == null ? "Unavailable" : sampled.rain_in_hr + " in/hr"}</strong></div>
+            <div>Snow: <strong>${sampled.snow_in_hr == null ? "Unavailable" : sampled.snow_in_hr + " in/hr"}</strong></div>
           </div>`
         )
         .addTo(map);
@@ -535,6 +536,9 @@ export function MapView({
         {/* Compact dynamic intensity legend */}
         {weatherLayer !== "none" && heatmapData && (
           <div className="bg-[#1F242B]/90 border border-white/10 rounded-lg px-2.5 py-2 shadow-lg text-[10px] text-white/85 w-[138px]">
+            <div className="mb-1 tabular-nums text-white">
+              {layerSummary(heatmapData.frames[hourOffset], weatherLayer)}
+            </div>
             <div className="font-semibold mb-1 capitalize">
               {weatherLayer === "wind"
                 ? "Wind (mph)"

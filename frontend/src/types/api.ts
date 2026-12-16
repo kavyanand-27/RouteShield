@@ -99,9 +99,9 @@ export interface RoutesRequest {
 export interface HeatmapPoint {
   lat: number;
   lon: number;
-  wind_mph: number;
-  rain_in_hr: number;
-  snow_in_hr: number;
+  wind_mph: number | null;
+  rain_in_hr: number | null;
+  snow_in_hr: number | null;
 }
 
 export interface HeatmapFrame {

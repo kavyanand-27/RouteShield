@@ -270,9 +270,9 @@ export const LeafletFallbackMap = forwardRef<
         .setContent(
           `<div style="min-width:165px;font-size:12px;font-family:Inter,sans-serif;color:#101010;">
             <div style="font-weight:600;margin-bottom:3px;">Corridor Weather (+${hourOffset}h)</div>
-            <div>Wind: <strong>${sampled.wind_mph} mph</strong></div>
-            <div>Rain: <strong>${sampled.rain_in_hr} in/hr</strong></div>
-            <div>Snow: <strong>${sampled.snow_in_hr} in/hr</strong></div>
+            <div>Wind: <strong>${sampled.wind_mph == null ? "Unavailable" : sampled.wind_mph + " mph"}</strong></div>
+            <div>Rain: <strong>${sampled.rain_in_hr == null ? "Unavailable" : sampled.rain_in_hr + " in/hr"}</strong></div>
+            <div>Snow: <strong>${sampled.snow_in_hr == null ? "Unavailable" : sampled.snow_in_hr + " in/hr"}</strong></div>
           </div>`
         )
         .openOn(map);
