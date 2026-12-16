@@ -1,10 +1,14 @@
 """Open-Meteo hourly weather service with batching and caching."""
 
+import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 import requests
 from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 WEATHER_CACHE_TTL_SECONDS = 900  # 15 minutes
@@ -69,14 +73,35 @@ def fetch_hourly_weather_batch(
                     OPEN_METEO_URL, params=params, headers=headers, timeout=20
                 )
                 if resp.status_code == 429 or resp.status_code >= 500:
-                    import time
-
+                    snippet = resp.text[:200].replace("\n", " ")
+                    logger.warning(
+                        "Open-Meteo upstream status=%s batch_size=%s attempt=%s reason=%s",
+                        resp.status_code,
+                        len(chunk_pts),
+                        attempt + 1,
+                        snippet,
+                    )
                     time.sleep(0.5 * (attempt + 1))
                     continue
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    snippet = resp.text[:200].replace("\n", " ")
+                    logger.warning(
+                        "Open-Meteo client error status=%s batch_size=%s reason=%s",
+                        resp.status_code,
+                        len(chunk_pts),
+                        snippet,
+                    )
+                    payload = None
+                    break
                 payload = resp.json()
                 break
-            except requests.RequestException:
+            except (requests.RequestException, ValueError) as exc:
+                logger.warning(
+                    "Open-Meteo request exception batch_size=%s attempt=%s error=%s",
+                    len(chunk_pts),
+                    attempt + 1,
+                    type(exc).__name__,
+                )
                 if attempt == 2:
                     payload = None
 
@@ -90,6 +115,13 @@ def fetch_hourly_weather_batch(
             hourly = item.get("hourly", {}) if isinstance(item, dict) else {}
             times = hourly.get("time", [])
             if not times:
+                reason = item.get("reason", "empty hourly.time") if isinstance(item, dict) else "invalid payload"
+                logger.warning(
+                    "Open-Meteo missing hourly data key=%s batch_size=%s reason=%s",
+                    key,
+                    len(chunk_pts),
+                    str(reason)[:200],
+                )
                 fetched_by_key[key] = {"available": False, "hourly": {}}
             else:
                 entry = {"available": True, "hourly": hourly}
