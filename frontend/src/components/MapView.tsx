@@ -36,6 +36,7 @@ interface MapViewProps {
   onChangeWeatherLayer: (layer: WeatherLayer) => void;
   heatmapData: HeatmapResponse | null;
   hourOffset: number;
+  originTzIana: string;
 }
 
 const DARK_STYLE_URL =
@@ -50,11 +51,12 @@ const RISK_DOT_COLOR: Record<string, string> = {
   Unknown: "#6B7280",
 };
 
-function formatEta(etaUtc: string): string {
+function formatEta(etaUtc: string, ianaTz: string): string {
   try {
     const d = new Date(etaUtc);
-    return d.toLocaleTimeString([], {
-      hour: "2-digit",
+    return d.toLocaleTimeString("en-US", {
+      timeZone: ianaTz,
+      hour: "numeric",
       minute: "2-digit",
       timeZoneName: "short",
     });
@@ -71,6 +73,7 @@ export function MapView({
   onChangeWeatherLayer,
   heatmapData,
   hourOffset,
+  originTzIana,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -272,7 +275,7 @@ export function MapView({
           <div style="min-width:190px;max-width:240px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
               <strong style="font-size:13px;font-weight:600;">${title}</strong>
-              <span style="font-size:12px;color:#6B7280;">${formatEta(cp.eta_utc)}</span>
+              <span style="font-size:12px;color:#6B7280;">${formatEta(cp.eta_utc, originTzIana)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;margin-bottom:4px;">
               <span style="width:8px;height:8px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
@@ -315,7 +318,7 @@ export function MapView({
       },
       duration: 600,
     });
-  }, [routes, selectedRouteId, mapReady, onSelectRoute]);
+  }, [routes, selectedRouteId, mapReady, onSelectRoute, originTzIana]);
 
   // Render or update continuous weather heatmap layer below routes
   useEffect(() => {
@@ -448,6 +451,7 @@ export function MapView({
           weatherLayer={weatherLayer}
           heatmapData={heatmapData}
           hourOffset={hourOffset}
+          originTzIana={originTzIana}
         />
       ) : (
         <div

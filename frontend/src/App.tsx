@@ -218,6 +218,7 @@ export function App() {
         onChangeWeatherLayer={setWeatherLayer}
         heatmapData={heatmapData}
         hourOffset={hourOffset}
+        originTzIana={resolveOriginTimezone(origin, originState).iana}
       />
 
       {/* Bottom-left floating forecast timeline (desktop) */}

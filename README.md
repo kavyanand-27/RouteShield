@@ -1,23 +1,30 @@
 # RouteShield — Weather-Aware Truck Routing
 
+**Live Application:** [https://route-shield-teal.vercel.app/](https://route-shield-teal.vercel.app/)
+
 RouteShield is a full-stack weather-aware truck routing platform that helps drivers and dispatchers compare up to 3 truck route alternatives, evaluate checkpoint weather risk at estimated arrival times (ETAs), and visualize a 0–48 hour corridor weather forecast on an interactive dark map.
+
+## Screenshots
+
+### Desktop
+![RouteShield Desktop](docs/screenshots/desktop.png)
+
+### Mobile
+![RouteShield Mobile](docs/screenshots/mobile.png)
 
 ## Features
 - **Multi-Route Truck Comparison:** Fetches up to 3 distinct truck routes (`maxAlternatives=2`) via TomTom Routing API with distance, duration, and GeoJSON geometry.
 - **ETA-Matched Checkpoint Sampling:** Interpolates checkpoints every `10`, `25`, or `50` miles along the actual route geometry using TomTom cumulative travel-time waypoints and origin IANA timezone resolution.
-- **Weather & Load-Weight Risk Engine:** Evaluates wind speed (`mph`), rain (`in/hr`), and snow (`in/hr`) at each checkpoint's ETA using Open-Meteo hourly forecasts, applying truck load-weight escalation rules.
+- **Weather & Load-Weight Risk Engine:** Evaluates wind speed (`mph`), rain (`in/hr`), and snow (`in/hr`) at each checkpoint's ETA, applying truck load-weight escalation rules.
+- **Resilient Dual-Provider Weather Architecture:** Uses **Open-Meteo** as primary and automatically falls back to **WeatherAPI.com** on `HTTP 429` quota exhaustion (with a 30-minute cooldown and 15-minute coordinate caching).
 - **Route Recommendation Engine:** Excludes `No Travel` routes and ranks remaining options by fewest Severe miles, fewest High miles, lowest distance-weighted average risk, and shortest travel time.
 - **Interactive 0–48h Weather Heatmap:** Renders a continuous bilinear-interpolated corridor weather layer (Wind, Rain, Snow, or Hide) below routes and markers, with play/pause animation and manual scrubbing without extra API calls.
-- **Responsive UI:** Full-viewport MapLibre GL JS dark map with a floating right-side trip planner on desktop and a collapsible bottom sheet on mobile.
+- **MapLibre Primary + Leaflet 2D Fallback:** Uses MapLibre GL JS with bundled worker support, automatically falling back to a dark-filtered OpenStreetMap Leaflet 2D renderer (`?map=fallback`) if WebGL2 is unavailable.
 
 ## Technology Stack
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, MapLibre GL JS, Axios, Lucide React
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS, MapLibre GL JS, Leaflet (2D fallback), Axios, Lucide React
 - **Backend:** Django, Django REST Framework, django-cors-headers, python-dotenv, requests, Gunicorn, WhiteNoise
-- **APIs:** TomTom Search & Routing API, Open-Meteo Forecast API
-
-## Architecture
-- `frontend/` — React + Vite + TypeScript SPA consuming the Django REST API via `VITE_API_BASE_URL`.
-- `backend/` — Django + DRF modular services (`routing.py`, `checkpoints.py`, `weather.py`, `risk.py`, `recommendation.py`, `heatmap.py`). TomTom credentials remain strictly server-side.
+- **APIs:** TomTom Search & Routing API, Open-Meteo Forecast API, WeatherAPI.com Forecast API
 
 ## Weather Risk & Load Rules
 | Condition | Low | Moderate | High | Severe | No Travel |
@@ -33,57 +40,25 @@ RouteShield is a full-stack weather-aware truck routing platform that helps driv
 
 ## Route Recommendation Algorithm
 1. Exclude any route containing `No Travel` conditions.
-2. Rank remaining routes in priority order:
+2. Suppress recommendation if all eligible routes have completely unavailable weather (`Unknown`).
+3. Rank remaining routes in priority order:
    1. Fewest Severe miles
    2. Fewest High miles
-   3. Lowest distance-weighted average risk (penalizing `Unknown` forecast miles so missing data never beats verified routes)
-   4. Shortest travel time
-3. If all routes are blocked, advise **No Travel**.
+   3. Fewest Unknown forecast miles
+   4. Lowest distance-weighted average risk
+   5. Shortest travel time
+4. If all routes are blocked, advise **No Travel**.
 
-## Local Installation
+## Testing Results
+- **Backend Unit Tests (`manage.py test api`):** `13/13` passed (`0.041s`), covering risk boundaries, load-weight overrides, `Unknown` weather handling, suppressed recommendations, checkpoint/ETA math, and API input validation.
+- **Frontend Lint (`npm run lint`):** `0` warnings, `0` errors (`oxlint`).
+- **Frontend Production Build (`npm run build`):** Passed (`tsc -b && vite build` in `2.06s`).
+- **Live Deployment:** Verified on Vercel (`https://route-shield-teal.vercel.app/`) and Render (`https://routeshield-backend-bef4.onrender.com`).
 
-### Backend
-```bash
-cd backend
-python -m venv venv
-# Windows: .\venv\Scripts\activate  |  macOS/Linux: source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Add your TOMTOM_API_KEY to backend/.env
-python manage.py runserver 127.0.0.1:8000
-```
-
-### Frontend
-```bash
-cd frontend
-npm install
-cp .env.example .env
-npm run dev
-```
-
-## Environment Configuration
-- **Backend (`backend/.env.example`):** `TOMTOM_API_KEY`, `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `DRF_ANON_THROTTLE_RATE`
-- **Frontend (`frontend/.env.example`):** `VITE_API_BASE_URL`
-
-## API Endpoints
-See [backend/API.md](backend/API.md) for full request/response schemas:
-- `GET /api/health/` — Service health check
-- `GET /api/geocode/?q=...` — Location autocomplete/geocoding
-- `POST /api/routes/` — Truck route comparison, checkpoints, ETAs, weather, and risk recommendation
-- `POST /api/weather/heatmap/` — 49-frame (0–48h) corridor weather grid
-
-## Testing
-```bash
-# Backend unit tests
-cd backend
-python manage.py test api
-
-# Frontend lint & production build
-cd frontend
-npm run lint
-npm run build
-```
+## Deployment
+See [DEPLOYMENT.md](DEPLOYMENT.md) for full Render (backend) and Vercel (frontend) hosting instructions and required environment variables.
 
 ## Known Limitations
-- **In-memory weather cache:** Local development uses Django's `LocMemCache` (15-minute TTL per rounded coordinate); multi-worker production deployments benefit from a shared cache backend (e.g., Redis) for cross-worker cache hits.
-- **TomTom upstream latency:** `POST /api/routes/` typically takes ~5–8 seconds depending on TomTom truck routing response time.
+- **Mixed Precipitation Estimation (WeatherAPI Fallback):** WeatherAPI.com reports total `precip_in` and `snow_cm`; during mixed rain/snow events (`will_it_rain == 1` and `snow_cm > 0`), rainfall is estimated by subtracting a 10:1 snow-to-liquid equivalent from `precip_in`.
+- **Free Hosting Cold Starts:** Render's free tier spins down after inactivity, which can add ~30–50 seconds to the first API request after an idle period.
+- **In-Memory Weather Cache:** Uses Django's `LocMemCache` (15-minute TTL per rounded coordinate); multi-worker deployments benefit from a shared cache backend (e.g., Redis).

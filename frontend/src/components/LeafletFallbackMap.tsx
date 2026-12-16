@@ -23,6 +23,7 @@ interface LeafletFallbackMapProps {
   weatherLayer: WeatherLayer;
   heatmapData: HeatmapResponse | null;
   hourOffset: number;
+  originTzIana: string;
 }
 
 const RISK_DOT_COLOR: Record<string, string> = {
@@ -34,10 +35,11 @@ const RISK_DOT_COLOR: Record<string, string> = {
   Unknown: "#6B7280",
 };
 
-function formatEta(etaUtc: string): string {
+function formatEta(etaUtc: string, ianaTz: string): string {
   try {
-    return new Date(etaUtc).toLocaleTimeString([], {
-      hour: "2-digit",
+    return new Date(etaUtc).toLocaleTimeString("en-US", {
+      timeZone: ianaTz,
+      hour: "numeric",
       minute: "2-digit",
       timeZoneName: "short",
     });
@@ -57,6 +59,7 @@ export const LeafletFallbackMap = forwardRef<
     weatherLayer,
     heatmapData,
     hourOffset,
+    originTzIana,
   },
   ref
 ) {
@@ -171,7 +174,7 @@ export const LeafletFallbackMap = forwardRef<
         `<div style="min-width:190px;max-width:240px;font-family:Inter,sans-serif;color:#101010;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
             <strong style="font-size:13px;font-weight:600;">${title}</strong>
-            <span style="font-size:12px;color:#6B7280;">${formatEta(cp.eta_utc)}</span>
+            <span style="font-size:12px;color:#6B7280;">${formatEta(cp.eta_utc, originTzIana)}</span>
           </div>
           <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;margin-bottom:4px;">
             <span style="width:8px;height:8px;border-radius:9999px;background:${dotColor};display:inline-block;"></span>
@@ -196,7 +199,7 @@ export const LeafletFallbackMap = forwardRef<
         ],
       });
     }
-  }, [routes, selectedRouteId, onSelectRoute]);
+  }, [routes, selectedRouteId, onSelectRoute, originTzIana]);
 
   // Render weather heatmap overlay
   useEffect(() => {
