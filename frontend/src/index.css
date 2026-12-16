@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
+@import "leaflet/dist/leaflet.css";
 
 @layer base {
   html,
@@ -67,4 +68,9 @@
 
 .routeshield-popup .maplibregl-popup-tip {
   border-top-color: #ffffff;
+}
+
+/* Dark theme filter for Leaflet OSM fallback tiles */
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
 }

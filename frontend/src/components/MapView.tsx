@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Layers, Minus, Plus } from "lucide-react";
 import type {
   Checkpoint,
@@ -11,6 +12,21 @@ import {
   renderHeatmapDataUrl,
   sampleHeatmapAtPoint,
 } from "../utils/heatmapCanvas";
+import {
+  LeafletFallbackMap,
+  type FallbackMapHandle,
+} from "./LeafletFallbackMap";
+
+function isWebGLSupported(): boolean {
+  try {
+    const canvas = document.createElement("canvas");
+    return Boolean(
+      window.WebGL2RenderingContext && canvas.getContext("webgl2")
+    );
+  } catch {
+    return false;
+  }
+}
 
 interface MapViewProps {
   routes: RouteOption[];
@@ -58,23 +74,39 @@ export function MapView({
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const fallbackRef = useRef<FallbackMapHandle | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const heatmapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
+  const [useFallback, setUseFallback] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("map") === "fallback") return true;
+    }
+    return !isWebGLSupported();
+  });
 
-  // Initialize MapLibre instance
+  // Initialize MapLibre instance with safe fallback on WebGL/style failure
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    if (useFallback || !containerRef.current || mapRef.current) return;
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: DARK_STYLE_URL,
-      center: [-87.0, 40.8],
-      zoom: 6,
-      attributionControl: false,
-    });
+    let map: maplibregl.Map;
+    let isLoaded = false;
+    try {
+      maplibregl.setWorkerUrl(maplibreWorkerUrl);
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: DARK_STYLE_URL,
+        center: [-87.0, 40.8],
+        zoom: 6,
+        attributionControl: false,
+      });
+    } catch {
+      Promise.resolve().then(() => setUseFallback(true));
+      return;
+    }
 
     map.addControl(
       new maplibregl.AttributionControl({ compact: true }),
@@ -82,7 +114,20 @@ export function MapView({
     );
 
     map.on("load", () => {
+      isLoaded = true;
       setMapReady(true);
+    });
+
+    map.on("error", (ev) => {
+      const msg = String(ev?.error?.message || "");
+      if (
+        msg.toLowerCase().includes("webgl") ||
+        msg.toLowerCase().includes("gpu") ||
+        msg.toLowerCase().includes("style") ||
+        !isLoaded
+      ) {
+        setUseFallback(true);
+      }
     });
 
     mapRef.current = map;
@@ -95,7 +140,7 @@ export function MapView({
       mapRef.current = null;
       setMapReady(false);
     };
-  }, []);
+  }, [useFallback]);
 
   // Render routes & checkpoints whenever routes or selectedRouteId changes
   useEffect(() => {
@@ -383,15 +428,33 @@ export function MapView({
     };
   }, [heatmapData, hourOffset, weatherLayer, mapReady]);
 
-  const handleZoomIn = () => mapRef.current?.zoomIn({ duration: 250 });
-  const handleZoomOut = () => mapRef.current?.zoomOut({ duration: 250 });
+  const handleZoomIn = () => {
+    if (useFallback) fallbackRef.current?.zoomIn();
+    else mapRef.current?.zoomIn({ duration: 250 });
+  };
+  const handleZoomOut = () => {
+    if (useFallback) fallbackRef.current?.zoomOut();
+    else mapRef.current?.zoomOut({ duration: 250 });
+  };
 
   return (
     <div className="relative w-full h-full bg-[#1D2127]">
-      <div
-        ref={containerRef}
-        className="w-full h-full brightness-[1.18] contrast-[0.95]"
-      />
+      {useFallback ? (
+        <LeafletFallbackMap
+          ref={fallbackRef}
+          routes={routes}
+          selectedRouteId={selectedRouteId}
+          onSelectRoute={onSelectRoute}
+          weatherLayer={weatherLayer}
+          heatmapData={heatmapData}
+          hourOffset={hourOffset}
+        />
+      ) : (
+        <div
+          ref={containerRef}
+          className="w-full h-full brightness-[1.18] contrast-[0.95]"
+        />
+      )}
 
       {/* Top-left RouteShield Logo */}
       <div className="absolute top-5 left-5 z-10 flex items-center gap-2.5 select-none pointer-events-none">
