@@ -278,6 +278,10 @@ export function App() {
         originTzIana={tripZone}
         unitSystem={unitSystem}
         plannerOpen={plannerOpen}
+        onToggleFullMap={() => {
+          setPlannerOpen((o) => !o);
+          setMobileSheetOpen((o) => !o);
+        }}
       />
 
       {/* Bottom-left floating forecast timeline (desktop) */}

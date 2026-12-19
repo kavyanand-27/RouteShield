@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { Globe, Layers, Minus, Plus } from "lucide-react";
+import { Globe, Layers, Maximize, Minimize, Minus, Plus } from "lucide-react";
 import type {
   Checkpoint,
   HeatmapResponse,
@@ -46,6 +46,7 @@ interface MapViewProps {
   originTzIana: string;
   unitSystem: UnitSystem;
   plannerOpen: boolean;
+  onToggleFullMap: () => void;
 }
 
 const DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
@@ -88,6 +89,7 @@ export function MapView({
   originTzIana,
   unitSystem,
   plannerOpen,
+  onToggleFullMap,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -549,9 +551,24 @@ export function MapView({
             onClick={handleWorldView}
             aria-label="World view"
             title="World view"
-            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors"
+            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors border-b border-white/10"
           >
             <Globe className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleFullMap}
+            aria-label={plannerOpen ? "View full map" : "Exit full map"}
+            title={plannerOpen ? "View full map" : "Exit full map"}
+            className={`w-9 h-9 flex items-center justify-center hover:bg-white/10 transition-colors ${
+              !plannerOpen ? "text-[#C6FF00]" : "text-white/85 hover:text-white"
+            }`}
+          >
+            {plannerOpen ? (
+              <Maximize className="w-4 h-4" />
+            ) : (
+              <Minimize className="w-4 h-4" />
+            )}
           </button>
         </div>
 
