@@ -6,6 +6,7 @@ import {
   MapPin,
   RotateCcw,
   Truck,
+  X,
 } from "lucide-react";
 import { geocodeLocation } from "../services/api";
 import type { GeocodeResult } from "../types/api";
@@ -41,6 +42,7 @@ interface TripPlannerProps {
   onChangeInterval: (val: 10 | 25 | 50) => void;
   onSubmit: () => void;
   onReset: () => void;
+  onClose?: () => void;
 }
 
 function formatDepartureDisplay(localIso: string): string {
@@ -88,6 +90,7 @@ export function TripPlanner({
   onChangeInterval,
   onSubmit,
   onReset,
+  onClose,
 }: TripPlannerProps) {
   const [originSuggestions, setOriginSuggestions] = useState<GeocodeResult[]>(
     []
@@ -191,6 +194,17 @@ export function TripPlanner({
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close trip planner"
+              title="Close (Esc)"
+              className="w-7 h-7 hidden lg:inline-flex items-center justify-center rounded-lg text-[#4B5563] hover:text-[#101010] hover:bg-[#F3F4F6] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 

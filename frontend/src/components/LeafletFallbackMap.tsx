@@ -25,6 +25,7 @@ interface LeafletFallbackMapProps {
   heatmapData: HeatmapResponse | null;
   hourOffset: number;
   originTzIana: string;
+  plannerOpen: boolean;
 }
 
 const RISK_DOT_COLOR: Record<string, string> = {
@@ -61,6 +62,7 @@ export const LeafletFallbackMap = forwardRef<
     heatmapData,
     hourOffset,
     originTzIana,
+    plannerOpen,
   },
   ref
 ) {
@@ -198,12 +200,12 @@ export const LeafletFallbackMap = forwardRef<
       map.fitBounds(bounds, {
         paddingTopLeft: [60, 60],
         paddingBottomRight: [
-          isDesktop ? Math.round(window.innerWidth * 0.36) : 50,
+          isDesktop && plannerOpen ? Math.round(window.innerWidth * 0.36) : 50,
           110,
         ],
       });
     }
-  }, [routes, selectedRouteId, onSelectRoute, originTzIana]);
+  }, [routes, selectedRouteId, onSelectRoute, originTzIana, plannerOpen]);
 
   // Render weather heatmap overlay
   useEffect(() => {

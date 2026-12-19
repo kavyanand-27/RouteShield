@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Route } from "lucide-react";
 import { ForecastTimeline } from "./components/ForecastTimeline";
 import { MapView } from "./components/MapView";
 import { RouteOptionsList } from "./components/RouteOptionsList";
@@ -92,6 +92,7 @@ export function App() {
   const [heatmapData, setHeatmapData] = useState<HeatmapResponse | null>(null);
   const [hourOffset, setHourOffset] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [plannerOpen, setPlannerOpen] = useState(true);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(true);
   const heatmapAbortRef = useRef<AbortController | null>(null);
   const routesAbortRef = useRef<AbortController | null>(null);
@@ -109,6 +110,16 @@ export function App() {
     }, 500);
     return () => window.clearInterval(id);
   }, [isPlaying]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && plannerOpen) {
+        setPlannerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [plannerOpen]);
 
   useEffect(() => {
     return () => {
@@ -266,10 +277,15 @@ export function App() {
         hourOffset={hourOffset}
         originTzIana={tripZone}
         unitSystem={unitSystem}
+        plannerOpen={plannerOpen}
       />
 
       {/* Bottom-left floating forecast timeline (desktop) */}
-      <div className="hidden lg:block absolute bottom-5 left-5 right-[37%] z-10 pointer-events-auto">
+      <div
+        className={`hidden lg:block absolute bottom-5 left-5 z-10 pointer-events-auto transition-all duration-300 ease-out ${
+          plannerOpen ? "right-[37%]" : "right-5"
+        }`}
+      >
         <ForecastTimeline
           hourOffset={hourOffset}
           isPlaying={isPlaying}
@@ -290,8 +306,28 @@ export function App() {
         />
       </div>
 
+      {/* Floating "Plan a trip" reopen button when desktop planner is collapsed */}
+      {!plannerOpen && (
+        <button
+          type="button"
+          onClick={() => setPlannerOpen(true)}
+          aria-label="Open trip planner"
+          className="hidden lg:inline-flex items-center gap-2 absolute top-5 right-5 z-20 px-4 py-2.5 rounded-xl bg-[#101010] text-white text-sm font-semibold shadow-2xl border border-white/15 hover:bg-[#1F2937] transition-all duration-200 cursor-pointer"
+        >
+          <Route className="w-4 h-4 text-[#C6FF00]" />
+          Plan a trip
+        </button>
+      )}
+
       {/* Desktop right-side floating white planner (~33% width) */}
-      <aside className="hidden lg:flex flex-col absolute top-5 right-5 bottom-5 w-[33%] min-w-[350px] max-w-[460px] z-20 bg-white rounded-2xl shadow-2xl p-4 overflow-y-auto planner-scroll">
+      <aside
+        aria-hidden={!plannerOpen}
+        className={`hidden lg:flex flex-col absolute top-5 right-5 bottom-5 w-[33%] min-w-[350px] max-w-[460px] z-20 bg-white rounded-2xl shadow-2xl p-4 overflow-y-auto planner-scroll transition-all duration-300 ease-out ${
+          plannerOpen
+            ? "translate-x-0 opacity-100"
+            : "translate-x-[115%] opacity-0 pointer-events-none"
+        }`}
+      >
         <TripPlanner
           origin={origin}
           destination={destination}
@@ -344,6 +380,7 @@ export function App() {
           onChangeInterval={setIntervalMiles}
           onSubmit={handleCompareRoutes}
           onReset={handleReset}
+          onClose={() => setPlannerOpen(false)}
         />
 
         <div className="my-4 border-t border-[#E5E7EB]" />

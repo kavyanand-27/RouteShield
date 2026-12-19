@@ -45,6 +45,7 @@ interface MapViewProps {
   hourOffset: number;
   originTzIana: string;
   unitSystem: UnitSystem;
+  plannerOpen: boolean;
 }
 
 const DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
@@ -86,6 +87,7 @@ export function MapView({
   hourOffset,
   originTzIana,
   unitSystem,
+  plannerOpen,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -202,7 +204,7 @@ export function MapView({
           top: 40,
           bottom: 90,
           left: 40,
-          right: isDesktop ? Math.round(window.innerWidth * 0.35) : 40,
+          right: isDesktop && plannerOpen ? Math.round(window.innerWidth * 0.35) : 40,
         },
         duration: 600,
       });
@@ -342,18 +344,18 @@ export function MapView({
       markersRef.current.push(marker);
     });
 
-    // Fit bounds with right-side padding for floating planner
+    // Fit bounds with right-side padding for floating planner when open
     const isDesktop = window.innerWidth >= 1024;
     map.fitBounds(bounds, {
       padding: {
         top: 70,
         bottom: 120,
         left: 70,
-        right: isDesktop ? Math.round(window.innerWidth * 0.36) : 50,
+        right: isDesktop && plannerOpen ? Math.round(window.innerWidth * 0.36) : 50,
       },
       duration: 600,
     });
-  }, [routes, selectedRouteId, mapReady, onSelectRoute, originTzIana, unitSystem]);
+  }, [routes, selectedRouteId, mapReady, onSelectRoute, originTzIana, unitSystem, plannerOpen]);
 
   // Render or update continuous weather heatmap layer below routes
   useEffect(() => {
@@ -503,6 +505,7 @@ export function MapView({
           heatmapData={heatmapData}
           hourOffset={hourOffset}
           originTzIana={originTzIana}
+          plannerOpen={plannerOpen}
         />
       ) : (
         <div
