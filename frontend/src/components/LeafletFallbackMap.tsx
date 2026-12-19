@@ -14,6 +14,7 @@ import {
 export interface FallbackMapHandle {
   zoomIn: () => void;
   zoomOut: () => void;
+  worldView: () => void;
 }
 
 interface LeafletFallbackMapProps {
@@ -72,14 +73,16 @@ export const LeafletFallbackMap = forwardRef<
   useImperativeHandle(ref, () => ({
     zoomIn: () => mapRef.current?.zoomIn(),
     zoomOut: () => mapRef.current?.zoomOut(),
+    worldView: () => mapRef.current?.setView([20, 10], 2),
   }));
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [40.8, -87.0],
-      zoom: 6,
+      center: [20, 10],
+      zoom: 2,
+      minZoom: 2,
       zoomControl: false,
       attributionControl: true,
     });
@@ -89,6 +92,7 @@ export const LeafletFallbackMap = forwardRef<
       {
         attribution: "&copy; OpenStreetMap contributors",
         maxZoom: 19,
+        noWrap: true,
       }
     );
 

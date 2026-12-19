@@ -1,6 +1,7 @@
 """TomTom geocoding and truck routing service."""
 
 import os
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -33,21 +34,33 @@ def _get_api_key() -> str:
 
 def geocode_location(query: str, limit: int = 5) -> list[dict[str, Any]]:
     """Geocode a location string using TomTom Search API."""
-    cleaned = query.strip()
+    cleaned = " ".join(query.split())
+    pair = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)", cleaned)
+    if pair:
+        lat, lon = map(float, pair.groups())
+        if abs(lat) > 90 or abs(lon) > 180:
+            raise RoutingServiceError("Latitude or longitude is out of range.", 400)
+        return [{"label": cleaned, "lat": lat, "lon": lon}]
     if not cleaned:
         raise RoutingServiceError("Location query cannot be empty.", status_code=400)
 
     api_key = _get_api_key()
-    url = TOMTOM_GEOCODE_URL.format(query=quote(cleaned))
+    url = TOMTOM_GEOCODE_URL.format(query=quote(cleaned, safe=""))
     params = {
         "key": api_key,
         "limit": max(1, min(limit, 10)),
-        "countrySet": "US,CA,MX",
     }
 
     try:
         resp = requests.get(url, params=params, timeout=15)
+        if resp.status_code == 429:
+            raise RoutingServiceError("Location search is busy. Please retry shortly.", 429)
         resp.raise_for_status()
+        if not resp.json().get("results"):
+            # Try fuzzy search for partial names, spelling variants and landmarks.
+            resp = requests.get(url.replace("/2/geocode/", "/2/search/", 1),
+                                params=params, timeout=10)
+            resp.raise_for_status()
     except requests.Timeout as exc:
         raise RoutingServiceError("TomTom geocoding request timed out.", 504) from exc
     except requests.RequestException as exc:
@@ -60,9 +73,16 @@ def geocode_location(query: str, limit: int = 5) -> list[dict[str, Any]]:
         addr = item.get("address", {})
         if "lat" not in pos or "lon" not in pos:
             continue
+        label = addr.get("freeformAddress") or cleaned
+        name = item.get("poi", {}).get("name")
+        country = addr.get("country")
+        if name and name.casefold() not in label.casefold():
+            label = f"{name}, {label}"
+        if country and not label.casefold().endswith(country.casefold()):
+            label = f"{label}, {country}"
         results.append(
             {
-                "label": addr.get("freeformAddress") or cleaned,
+                "label": label,
                 "lat": float(pos["lat"]),
                 "lon": float(pos["lon"]),
                 "country": addr.get("countryCode", ""),

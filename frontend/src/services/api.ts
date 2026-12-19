@@ -11,21 +11,24 @@ const API_BASE_URL =
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30000,
+  timeout: 75000,
 });
 
-export async function geocodeLocation(query: string): Promise<GeocodeResult[]> {
+export async function geocodeLocation(query: string, signal?: AbortSignal): Promise<GeocodeResult[]> {
   const { data } = await apiClient.get<{ results: GeocodeResult[] }>(
     "/geocode/",
-    { params: { q: query } }
+    { params: { q: query }, signal }
   );
   return data.results;
 }
 
 export async function fetchRoutes(
-  payload: RoutesRequest
+  payload: RoutesRequest,
+  signal?: AbortSignal
 ): Promise<RoutesResponse> {
-  const { data } = await apiClient.post<RoutesResponse>("/routes/", payload);
+  const { data } = await apiClient.post<RoutesResponse>("/routes/", payload, {
+    signal,
+  });
   return data;
 }
 

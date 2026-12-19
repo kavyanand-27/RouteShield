@@ -93,6 +93,7 @@ export interface RoutesRequest {
   destination: string | { lat: number; lon: number; label?: string };
   departure_time: string;
   load_weight_lb: number;
+  load_unit?: "lb" | "kg";
   interval_miles: 10 | 25 | 50;
 }
 

@@ -32,7 +32,7 @@ function formatFrameTime(timeUtc: string | null | undefined, ianaTz: string): st
     const iso = timeUtc.endsWith("Z") ? timeUtc : `${timeUtc}:00Z`;
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return "";
-    return d.toLocaleString("en-US", {
+    const formatted = d.toLocaleString("en-US", {
       timeZone: ianaTz,
       month: "short",
       day: "numeric",
@@ -40,6 +40,10 @@ function formatFrameTime(timeUtc: string | null | undefined, ianaTz: string): st
       minute: "2-digit",
       timeZoneName: "short",
     });
+    if (ianaTz === "Asia/Calcutta" || ianaTz === "Asia/Kolkata") {
+      return formatted.replace(/GMT\+5:30|IST/g, "IST");
+    }
+    return formatted;
   } catch {
     return "";
   }

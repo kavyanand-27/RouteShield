@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as maplibregl from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { Layers, Minus, Plus } from "lucide-react";
+import { Globe, Layers, Minus, Plus } from "lucide-react";
 import type {
   Checkpoint,
   HeatmapResponse,
@@ -17,6 +17,12 @@ import {
   LeafletFallbackMap,
   type FallbackMapHandle,
 } from "./LeafletFallbackMap";
+import {
+  formatDistance,
+  formatPrecip,
+  formatWind,
+  type UnitSystem,
+} from "../utils/units";
 
 function isWebGLSupported(): boolean {
   try {
@@ -38,10 +44,14 @@ interface MapViewProps {
   heatmapData: HeatmapResponse | null;
   hourOffset: number;
   originTzIana: string;
+  unitSystem: UnitSystem;
 }
 
-const DARK_STYLE_URL =
-  "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
+const DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark";
+const WORLD_BOUNDS: [[number, number], [number, number]] = [
+  [-165, -55],
+  [175, 72],
+];
 
 const RISK_DOT_COLOR: Record<string, string> = {
   Low: "#10B981",
@@ -75,6 +85,7 @@ export function MapView({
   heatmapData,
   hourOffset,
   originTzIana,
+  unitSystem,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -103,8 +114,9 @@ export function MapView({
       map = new maplibregl.Map({
         container: containerRef.current,
         style: DARK_STYLE_URL,
-        center: [-87.0, 40.8],
-        zoom: 6,
+        center: [10, 20],
+        zoom: 1.5,
+        renderWorldCopies: false,
         attributionControl: false,
       });
     } catch {
@@ -120,6 +132,16 @@ export function MapView({
     map.on("load", () => {
       isLoaded = true;
       setMapReady(true);
+      const isDesktop = window.innerWidth >= 1024;
+      map.fitBounds(WORLD_BOUNDS, {
+        padding: {
+          top: 40,
+          bottom: 90,
+          left: 40,
+          right: isDesktop ? Math.round(window.innerWidth * 0.35) : 40,
+        },
+        duration: 0,
+      });
     });
 
     map.on("error", (ev) => {
@@ -173,7 +195,19 @@ export function MapView({
     markersRef.current = [];
     popupRef.current?.remove();
 
-    if (!routes.length) return;
+    if (!routes.length) {
+      const isDesktop = window.innerWidth >= 1024;
+      map.fitBounds(WORLD_BOUNDS, {
+        padding: {
+          top: 40,
+          bottom: 90,
+          left: 40,
+          right: isDesktop ? Math.round(window.innerWidth * 0.35) : 40,
+        },
+        duration: 600,
+      });
+      return;
+    }
 
     const activeId = selectedRouteId ?? routes[0].id;
     // Draw alternatives first, then active route on top
@@ -253,22 +287,22 @@ export function MapView({
         const dotColor = RISK_DOT_COLOR[cp.risk.level] || "#6B7280";
         const windText =
           cp.weather.available && cp.weather.wind_mph !== null
-            ? `${cp.weather.wind_mph} mph wind`
+            ? `${formatWind(cp.weather.wind_mph, unitSystem)} wind`
             : "Wind N/A";
         const rainText =
           cp.weather.available && cp.weather.rain_in_hr !== null
-            ? `${cp.weather.rain_in_hr} in/hr rain`
+            ? `${formatPrecip(cp.weather.rain_in_hr, unitSystem)} rain`
             : "Rain N/A";
         const snowText =
           cp.weather.available && cp.weather.snow_in_hr !== null
-            ? `${cp.weather.snow_in_hr} in/hr snow`
+            ? `${formatPrecip(cp.weather.snow_in_hr, unitSystem)} snow`
             : "Snow N/A";
 
         const title = cp.is_origin
           ? "Origin"
           : cp.is_destination
             ? "Destination"
-            : `Mile ${cp.mile_marker.toFixed(0)}`;
+            : formatDistance(cp.mile_marker, unitSystem, 0);
 
         const reason = cp.risk.reasons[0] || "";
 
@@ -319,7 +353,7 @@ export function MapView({
       },
       duration: 600,
     });
-  }, [routes, selectedRouteId, mapReady, onSelectRoute, originTzIana]);
+  }, [routes, selectedRouteId, mapReady, onSelectRoute, originTzIana, unitSystem]);
 
   // Render or update continuous weather heatmap layer below routes
   useEffect(() => {
@@ -440,6 +474,22 @@ export function MapView({
     if (useFallback) fallbackRef.current?.zoomOut();
     else mapRef.current?.zoomOut({ duration: 250 });
   };
+  const handleWorldView = () => {
+    if (useFallback) {
+      fallbackRef.current?.worldView();
+      return;
+    }
+    const isDesktop = window.innerWidth >= 1024;
+    mapRef.current?.fitBounds(WORLD_BOUNDS, {
+      padding: {
+        top: 40,
+        bottom: 90,
+        left: 40,
+        right: isDesktop ? Math.round(window.innerWidth * 0.35) : 40,
+      },
+      duration: 600,
+    });
+  };
 
   return (
     <div className="relative w-full h-full bg-[#1D2127]">
@@ -487,9 +537,18 @@ export function MapView({
             type="button"
             onClick={handleZoomOut}
             aria-label="Zoom out"
-            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors"
+            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors border-b border-white/10"
           >
             <Minus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleWorldView}
+            aria-label="World view"
+            title="World view"
+            className="w-9 h-9 flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <Globe className="w-4 h-4" />
           </button>
         </div>
 
@@ -541,10 +600,10 @@ export function MapView({
             </div>
             <div className="font-semibold mb-1 capitalize">
               {weatherLayer === "wind"
-                ? "Wind (mph)"
+                ? `Wind (${unitSystem === "metric" ? "km/h" : "mph"})`
                 : weatherLayer === "rain"
-                  ? "Rain (in/hr)"
-                  : "Snow (in/hr)"}
+                  ? `Rain (${unitSystem === "metric" ? "mm/hr" : "in/hr"})`
+                  : `Snow (${unitSystem === "metric" ? "mm/hr" : "in/hr"})`}
             </div>
             <div
               className="h-2 w-full rounded-full"
@@ -561,17 +620,29 @@ export function MapView({
               <span>0</span>
               <span>
                 {weatherLayer === "wind"
-                  ? "35"
+                  ? unitSystem === "metric"
+                    ? "56"
+                    : "35"
                   : weatherLayer === "rain"
-                    ? "0.5"
-                    : "1.0"}
+                    ? unitSystem === "metric"
+                      ? "12.7"
+                      : "0.5"
+                    : unitSystem === "metric"
+                      ? "25.4"
+                      : "1.0"}
               </span>
               <span>
                 {weatherLayer === "wind"
-                  ? "55+"
+                  ? unitSystem === "metric"
+                    ? "89+"
+                    : "55+"
                   : weatherLayer === "rain"
-                    ? "1.0+"
-                    : "2.0+"}
+                    ? unitSystem === "metric"
+                      ? "25.4+"
+                      : "1.0+"
+                    : unitSystem === "metric"
+                      ? "50.8+"
+                      : "2.0+"}
               </span>
             </div>
           </div>

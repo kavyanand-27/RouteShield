@@ -1,11 +1,13 @@
 import { AlertTriangle, Check } from "lucide-react";
 import type { RouteOption, RouteRecommendation } from "../types/api";
+import { formatDistance, type UnitSystem } from "../utils/units";
 
 interface RouteOptionsListProps {
   routes: RouteOption[];
   recommendation: RouteRecommendation | null;
   selectedRouteId: string | null;
   loading: boolean;
+  unitSystem: UnitSystem;
   onSelectRoute: (routeId: string) => void;
 }
 
@@ -22,6 +24,7 @@ export function RouteOptionsList({
   recommendation,
   selectedRouteId,
   loading,
+  unitSystem,
   onSelectRoute,
 }: RouteOptionsListProps) {
   if (loading) {
@@ -144,7 +147,7 @@ export function RouteOptionsList({
 
                 <div className="text-xs font-semibold text-[#101010] whitespace-nowrap">
                   {formatDuration(route.duration_minutes)} ·{" "}
-                  {Math.round(route.distance_miles)} mi
+                  {formatDistance(route.distance_miles, unitSystem)}
                 </div>
               </div>
 
@@ -193,7 +196,18 @@ export function RouteOptionsList({
 
       {recommendation && !recommendation.no_travel_advised && (
         <p className="text-[11px] text-[#6B7280] leading-relaxed pt-0.5">
-          {recommendation.reason}
+          {(() => {
+            const rec = routes.find(
+              (r) => r.id === recommendation.recommended_route_id
+            );
+            if (!rec) return recommendation.reason;
+            const rs = rec.risk_summary;
+            const riskText =
+              rs.average_risk_score !== null
+                ? `avg risk ${rs.average_risk_score}`
+                : "Weather unavailable";
+            return `Selected ${rec.name} (${formatDistance(rec.distance_miles, unitSystem, 1)}, ${rec.duration_minutes} min): ${formatDistance(rs.severe_miles, unitSystem, 1)} Severe, ${formatDistance(rs.high_miles, unitSystem, 1)} High, ${riskText}.`;
+          })()}
         </p>
       )}
     </div>

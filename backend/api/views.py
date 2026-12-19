@@ -1,5 +1,7 @@
 """REST API views for RouteShield."""
 
+from datetime import datetime, timedelta, timezone
+import math
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -7,6 +9,7 @@ from rest_framework.response import Response
 from .services.checkpoints import (
     ALLOWED_INTERVALS,
     generate_checkpoints,
+    haversine_miles,
     parse_departure_time,
 )
 from .services.heatmap import generate_corridor_heatmap
@@ -69,26 +72,70 @@ def routes_view(request):
         )
 
     try:
-        load_weight_lb = float(data.get("load_weight_lb", 0))
-        if load_weight_lb < 0:
+        raw_weight = float(data.get("load_weight_lb", 0))
+        if not math.isfinite(raw_weight) or raw_weight < 0:
             raise ValueError("negative")
+        load_unit = str(data.get("load_unit", "lb")).lower().strip()
+        if load_unit == "kg":
+            load_weight_lb = round(raw_weight * 2.2046226218, 2)
+        elif load_unit == "lb":
+            load_weight_lb = raw_weight
+        else:
+            return Response(
+                {"error": "load_unit must be 'lb' or 'kg'.", "field": "load"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if load_weight_lb > 200000:
+            return Response(
+                {
+                    "error": "Load weight exceeds maximum supported limit (200,000 lb / 90,718 kg).",
+                    "field": "load",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
     except (TypeError, ValueError):
         return Response(
-            {"error": "load_weight_lb must be a non-negative number."},
+            {
+                "error": "Load weight must be a valid non-negative number.",
+                "field": "load",
+            },
             status=status.HTTP_400_BAD_REQUEST,
         )
 
     departure_raw = data.get("departure_time")
     if not departure_raw or not isinstance(departure_raw, str):
         return Response(
-            {"error": "departure_time (ISO-8601 string) is required."},
+            {
+                "error": "Departure date and time is required.",
+                "field": "departure",
+            },
             status=status.HTTP_400_BAD_REQUEST,
         )
     try:
         departure_utc = parse_departure_time(departure_raw)
     except ValueError:
         return Response(
-            {"error": "Invalid departure_time format. Use ISO-8601."},
+            {
+                "error": "Invalid departure_time format. Use ISO-8601.",
+                "field": "departure",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    if departure_utc < now_utc - timedelta(minutes=5):
+        nearest = (now_utc + timedelta(hours=1)).replace(
+            minute=0, second=0, microsecond=0
+        )
+        return Response(
+            {
+                "error": (
+                    "Departure time cannot be in the past. "
+                    f"Try {nearest.strftime('%Y-%m-%d %H:%M UTC')} or later."
+                ),
+                "field": "departure",
+                "suggested_departure_utc": nearest.isoformat(),
+            },
             status=status.HTTP_400_BAD_REQUEST,
         )
 
@@ -99,6 +146,17 @@ def routes_view(request):
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except RoutingServiceError as exc:
         return Response({"error": str(exc)}, status=exc.status_code)
+
+    if haversine_miles(
+        origin_pt["lon"], origin_pt["lat"], dest_pt["lon"], dest_pt["lat"]
+    ) < 0.01:
+        return Response(
+            {
+                "error": "Origin and destination cannot be the same location. Choose a different destination.",
+                "field": "destination",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     try:
         routes = fetch_truck_routes(

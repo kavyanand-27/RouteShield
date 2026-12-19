@@ -4,68 +4,46 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { ForecastTimeline } from "./components/ForecastTimeline";
 import { MapView } from "./components/MapView";
 import { RouteOptionsList } from "./components/RouteOptionsList";
-import { TripPlanner } from "./components/TripPlanner";
-import { fetchRoutes, fetchWeatherHeatmap } from "./services/api";
+import { TripPlanner, type FieldErrors } from "./components/TripPlanner";
+import { type UnitSystem } from "./utils/units";
+import tzLookup from "tz-lookup";
+import { geocodeLocation, fetchRoutes, fetchWeatherHeatmap } from "./services/api";
 import type {
+  GeocodeResult,
   HeatmapResponse,
   RouteOption,
   RouteRecommendation,
   WeatherLayer,
 } from "./types/api";
 
-const STATE_TZ_MAP: Record<string, { iana: string; abbr: string }> = {
-  IL: { iana: "America/Chicago", abbr: "CT" },
-  TX: { iana: "America/Chicago", abbr: "CT" },
-  MO: { iana: "America/Chicago", abbr: "CT" },
-  MN: { iana: "America/Chicago", abbr: "CT" },
-  WI: { iana: "America/Chicago", abbr: "CT" },
-  TN: { iana: "America/Chicago", abbr: "CT" },
-  IN: { iana: "America/New_York", abbr: "ET" },
-  NY: { iana: "America/New_York", abbr: "ET" },
-  OH: { iana: "America/New_York", abbr: "ET" },
-  MI: { iana: "America/New_York", abbr: "ET" },
-  GA: { iana: "America/New_York", abbr: "ET" },
-  FL: { iana: "America/New_York", abbr: "ET" },
-  PA: { iana: "America/New_York", abbr: "ET" },
-  CO: { iana: "America/Denver", abbr: "MT" },
-  UT: { iana: "America/Denver", abbr: "MT" },
-  AZ: { iana: "America/Phoenix", abbr: "MST" },
-  CA: { iana: "America/Los_Angeles", abbr: "PT" },
-  WA: { iana: "America/Los_Angeles", abbr: "PT" },
-  OR: { iana: "America/Los_Angeles", abbr: "PT" },
-  NV: { iana: "America/Los_Angeles", abbr: "PT" },
-};
+async function resolvePlace(text: string, selected: GeocodeResult | undefined, field: string) {
+  if (selected) return selected;
+  const [match] = await geocodeLocation(text.trim());
+  if (!match) throw new Error("No matching " + field + ". Add a country or use latitude, longitude.");
+  return match;
+}
 
-function resolveOriginTimezone(
-  originText: string,
-  stateHint?: string,
-  lonHint?: number
-): { iana: string; abbr: string } {
-  if (stateHint && STATE_TZ_MAP[stateHint.toUpperCase()]) {
-    return STATE_TZ_MAP[stateHint.toUpperCase()];
-  }
-  const match = originText.toUpperCase().match(/\b([A-Z]{2})\b/);
-  if (match && STATE_TZ_MAP[match[1]]) {
-    return STATE_TZ_MAP[match[1]];
-  }
-  if (typeof lonHint === "number") {
-    if (lonHint >= -85) return { iana: "America/New_York", abbr: "ET" };
-    if (lonHint >= -102) return { iana: "America/Chicago", abbr: "CT" };
-    if (lonHint >= -115) return { iana: "America/Denver", abbr: "MT" };
-    return { iana: "America/Los_Angeles", abbr: "PT" };
-  }
-  return { iana: "America/Chicago", abbr: "CT" };
+function zoneFor(place?: GeocodeResult) {
+  if (!place) return "America/Chicago";
+  const zone = tzLookup(place.lat, place.lon);
+  return new Intl.DateTimeFormat("en", {timeZone: zone}).resolvedOptions().timeZone;
 }
 
 function formatInTimezone(localIso: string, ianaTz: string): string {
-  // Convert YYYY-MM-DDTHH:mm wall-clock in ianaTz to UTC ISO-8601
-  const [datePart, timePart] = localIso.split("T");
-  if (!datePart || !timePart) return new Date(localIso).toISOString();
-  const approxUtc = new Date(`${datePart}T${timePart}:00Z`);
-  const tzString = approxUtc.toLocaleString("en-US", { timeZone: ianaTz });
-  const utcString = approxUtc.toLocaleString("en-US", { timeZone: "UTC" });
-  const offsetMs = new Date(utcString).getTime() - new Date(tzString).getTime();
-  return new Date(approxUtc.getTime() + offsetMs).toISOString();
+  // Resolve the wall time at the origin independently of the browser zone.
+  const wall = Date.parse(localIso + "Z");
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: ianaTz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  let utc = wall;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const p = Object.fromEntries(fmt.formatToParts(utc).map(part => [part.type, part.value]));
+    const delta = wall - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    if (!delta) return new Date(utc).toISOString();
+    utc += delta;
+  }
+  throw new Error("This departure time does not exist in the origin time zone. Choose another time.");
 }
 
 function getDefaultDepartureLocal(): string {
@@ -78,12 +56,27 @@ function getDefaultDepartureLocal(): string {
 
 export function App() {
   const [origin, setOrigin] = useState("Chicago, IL");
-  const [originState, setOriginState] = useState<string | undefined>("IL");
+  const [start, setStart] = useState<GeocodeResult>();
+  const [finish, setFinish] = useState<GeocodeResult>();
+  const [tripZone, setTripZone] = useState("America/Chicago");
+  const zoneLabel = start ? zoneFor(start).split("/").pop()!.replaceAll("_", " ") : "origin time";
   const [destination, setDestination] = useState("Indianapolis, IN");
   const [departureLocal, setDepartureLocal] = useState(
     getDefaultDepartureLocal
   );
-  const [loadWeightLb, setLoadWeightLb] = useState("32000");
+  const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => {
+    const saved = localStorage.getItem("routeshield_unit_system");
+    return saved === "metric" ? "metric" : "imperial";
+  });
+  const [loadWeightLb, setLoadWeightLb] = useState(() =>
+    localStorage.getItem("routeshield_unit_system") === "metric"
+      ? "14515"
+      : "32000"
+  );
+  const [loadUnit, setLoadUnit] = useState<"lb" | "kg">(() => {
+    const saved = localStorage.getItem("routeshield_load_unit");
+    return saved === "kg" ? "kg" : "lb";
+  });
   const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
 
   const [routes, setRoutes] = useState<RouteOption[]>([]);
@@ -92,6 +85,8 @@ export function App() {
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryableError, setRetryableError] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const [weatherLayer, setWeatherLayer] = useState<WeatherLayer>("wind");
   const [heatmapData, setHeatmapData] = useState<HeatmapResponse | null>(null);
@@ -99,6 +94,7 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(true);
   const heatmapAbortRef = useRef<AbortController | null>(null);
+  const routesAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -121,6 +117,8 @@ export function App() {
   }, []);
 
   const handleSwapLocations = () => {
+    setStart(finish);
+    setFinish(start);
     setOrigin(destination);
     setDestination(origin);
   };
@@ -128,7 +126,8 @@ export function App() {
   const handleReset = () => {
     heatmapAbortRef.current?.abort();
     setOrigin("");
-    setOriginState(undefined);
+    setStart(undefined);
+    setFinish(undefined);
     setDestination("");
     setDepartureLocal(getDefaultDepartureLocal());
     setLoadWeightLb("32000");
@@ -160,17 +159,36 @@ export function App() {
     setLoading(true);
     setError(null);
 
-    const originTz = resolveOriginTimezone(origin, originState);
+
 
     try {
-      const isoDeparture = formatInTimezone(departureLocal, originTz.iana);
-      const data = await fetchRoutes({
-        origin: origin.trim(),
-        destination: destination.trim(),
-        departure_time: isoDeparture,
-        load_weight_lb: weight,
-        interval_miles: intervalMiles,
-      });
+      const [from, to] = await Promise.all([
+        resolvePlace(origin, start, "origin"),
+        resolvePlace(destination, finish, "destination"),
+      ]);
+      if (from.lat === to.lat && from.lon === to.lon) throw new Error("Choose two different locations.");
+      const zone = zoneFor(from);
+      const isoDeparture = formatInTimezone(departureLocal, zone);
+      routesAbortRef.current?.abort();
+      const routesController = new AbortController();
+      routesAbortRef.current = routesController;
+      setRetryableError(false);
+      const data = await fetchRoutes(
+        {
+          origin: from,
+          destination: to,
+          departure_time: isoDeparture,
+          load_weight_lb: weight,
+          load_unit: loadUnit,
+          interval_miles: intervalMiles,
+        },
+        routesController.signal
+      );
+      setStart(from);
+      setFinish(to);
+      setOrigin(from.label);
+      setDestination(to.label);
+      setTripZone(zone);
       setRoutes(data.routes);
       setHeatmapData(null);
       setIsPlaying(false);
@@ -197,16 +215,41 @@ export function App() {
           });
       }
     } catch (err) {
+      if (axios.isCancel(err)) return;
       if (axios.isAxiosError(err)) {
+        const statusCode = err.response?.status;
+        const field = err.response?.data?.field as keyof FieldErrors | undefined;
+        if (field) setFieldErrors({ [field]: "Invalid" });
+        setRetryableError(!statusCode || statusCode >= 500 || statusCode === 429);
         const msg =
-          err.response?.data?.error ||
+          err.response?.data?.error || err.response?.data?.detail ||
+          (err.code === "ECONNABORTED" ? "Request timed out. Please retry." : "") ||
           "Unable to calculate routes. Please check your inputs and try again.";
         setError(msg);
       } else {
-        setError("An unexpected error occurred while comparing routes.");
+        setRetryableError(true);
+        setError(err instanceof Error ? err.message : "Unable to compare routes.");
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleChangeUnitSystem = (next: UnitSystem) => {
+    localStorage.setItem("routeshield_unit_system", next);
+    setUnitSystem(next);
+    const nextLoadUnit = next === "metric" ? "kg" : "lb";
+    if (nextLoadUnit !== loadUnit) {
+      const num = Number(loadWeightLb);
+      if (loadWeightLb && !Number.isNaN(num)) {
+        const converted =
+          nextLoadUnit === "kg"
+            ? Math.round(num / 2.2046226218)
+            : Math.round(num * 2.2046226218);
+        setLoadWeightLb(String(converted));
+      }
+      localStorage.setItem("routeshield_load_unit", nextLoadUnit);
+      setLoadUnit(nextLoadUnit);
     }
   };
 
@@ -221,7 +264,8 @@ export function App() {
         onChangeWeatherLayer={setWeatherLayer}
         heatmapData={heatmapData}
         hourOffset={hourOffset}
-        originTzIana={resolveOriginTimezone(origin, originState).iana}
+        originTzIana={tripZone}
+        unitSystem={unitSystem}
       />
 
       {/* Bottom-left floating forecast timeline (desktop) */}
@@ -235,7 +279,7 @@ export function App() {
               Math.min(hourOffset, (heatmapData?.frames.length ?? 1) - 1)
             ]?.time_utc
           }
-          originTzIana={resolveOriginTimezone(origin, originState).iana}
+          originTzIana={tripZone}
           onChangeHour={setHourOffset}
           onTogglePlay={() => {
             if (!isPlaying && hourOffset >= 48) {
@@ -252,19 +296,51 @@ export function App() {
           origin={origin}
           destination={destination}
           departureLocal={departureLocal}
-          originTzAbbr={resolveOriginTimezone(origin, originState).abbr}
+          originTzAbbr={zoneLabel}
           loadWeightLb={loadWeightLb}
+          loadUnit={loadUnit}
+          unitSystem={unitSystem}
           intervalMiles={intervalMiles}
           loading={loading}
           error={error}
+          retryableError={retryableError}
+          fieldErrors={fieldErrors}
           onChangeOrigin={(val, st) => {
             setOrigin(val);
-            setOriginState(st);
+            setStart(st);
+            setFieldErrors((prev) => ({ ...prev, origin: undefined }));
+            setError(null);
           }}
-          onChangeDestination={setDestination}
+          onChangeDestination={(val, place) => {
+            setDestination(val);
+            setFinish(place);
+            setFieldErrors((prev) => ({ ...prev, destination: undefined }));
+            setError(null);
+          }}
           onSwapLocations={handleSwapLocations}
-          onChangeDeparture={setDepartureLocal}
-          onChangeLoadWeight={setLoadWeightLb}
+          onChangeDeparture={(val) => {
+            setDepartureLocal(val);
+            setFieldErrors((prev) => ({ ...prev, departure: undefined }));
+            setError(null);
+          }}
+          onChangeLoadWeight={(val) => {
+            setLoadWeightLb(val);
+            setFieldErrors((prev) => ({ ...prev, load: undefined }));
+            setError(null);
+          }}
+          onChangeLoadUnit={(unit) => {
+            const num = Number(loadWeightLb);
+            if (loadWeightLb && !Number.isNaN(num)) {
+              const converted =
+                unit === "kg"
+                  ? Math.round(num / 2.2046226218)
+                  : Math.round(num * 2.2046226218);
+              setLoadWeightLb(String(converted));
+            }
+            localStorage.setItem("routeshield_load_unit", unit);
+            setLoadUnit(unit);
+          }}
+          onChangeUnitSystem={handleChangeUnitSystem}
           onChangeInterval={setIntervalMiles}
           onSubmit={handleCompareRoutes}
           onReset={handleReset}
@@ -277,6 +353,7 @@ export function App() {
           recommendation={recommendation}
           selectedRouteId={selectedRouteId}
           loading={loading}
+          unitSystem={unitSystem}
           onSelectRoute={setSelectedRouteId}
         />
       </aside>
@@ -293,7 +370,7 @@ export function App() {
                 Math.min(hourOffset, (heatmapData?.frames.length ?? 1) - 1)
               ]?.time_utc
             }
-            originTzIana={resolveOriginTimezone(origin, originState).iana}
+            originTzIana={tripZone}
             onChangeHour={setHourOffset}
             onTogglePlay={() => {
               if (!isPlaying && hourOffset >= 48) {
@@ -326,19 +403,51 @@ export function App() {
               origin={origin}
               destination={destination}
               departureLocal={departureLocal}
-              originTzAbbr={resolveOriginTimezone(origin, originState).abbr}
+              originTzAbbr={zoneLabel}
               loadWeightLb={loadWeightLb}
+              loadUnit={loadUnit}
+              unitSystem={unitSystem}
               intervalMiles={intervalMiles}
               loading={loading}
               error={error}
+              retryableError={retryableError}
+              fieldErrors={fieldErrors}
               onChangeOrigin={(val, st) => {
                 setOrigin(val);
-                setOriginState(st);
+                setStart(st);
+                setFieldErrors((prev) => ({ ...prev, origin: undefined }));
+                setError(null);
               }}
-              onChangeDestination={setDestination}
+              onChangeDestination={(val, place) => {
+                setDestination(val);
+                setFinish(place);
+                setFieldErrors((prev) => ({ ...prev, destination: undefined }));
+                setError(null);
+              }}
               onSwapLocations={handleSwapLocations}
-              onChangeDeparture={setDepartureLocal}
-              onChangeLoadWeight={setLoadWeightLb}
+              onChangeDeparture={(val) => {
+                setDepartureLocal(val);
+                setFieldErrors((prev) => ({ ...prev, departure: undefined }));
+                setError(null);
+              }}
+              onChangeLoadWeight={(val) => {
+                setLoadWeightLb(val);
+                setFieldErrors((prev) => ({ ...prev, load: undefined }));
+                setError(null);
+              }}
+              onChangeLoadUnit={(unit) => {
+                const num = Number(loadWeightLb);
+                if (loadWeightLb && !Number.isNaN(num)) {
+                  const converted =
+                    unit === "kg"
+                      ? Math.round(num / 2.2046226218)
+                      : Math.round(num * 2.2046226218);
+                  setLoadWeightLb(String(converted));
+                }
+                localStorage.setItem("routeshield_load_unit", unit);
+            setLoadUnit(unit);
+              }}
+              onChangeUnitSystem={handleChangeUnitSystem}
               onChangeInterval={setIntervalMiles}
               onSubmit={handleCompareRoutes}
               onReset={handleReset}
@@ -351,6 +460,7 @@ export function App() {
               recommendation={recommendation}
               selectedRouteId={selectedRouteId}
               loading={loading}
+              unitSystem={unitSystem}
               onSelectRoute={setSelectedRouteId}
             />
           </div>
